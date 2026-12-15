@@ -1,1 +1,6 @@
 /target
+/fanctl.settings
+/profiles/*.curve
+/awcc-report.txt
+/dist/
+/fanctl-windows-x64.zip
