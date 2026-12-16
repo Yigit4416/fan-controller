@@ -201,10 +201,10 @@ impl App {
             Dialog::Delay(mut value) => match key {
                 Esc => None,
                 Enter => {
-                    let (field, max) = if self.setting == 3 {
-                        (&mut self.settings.cooldown, crate::settings::MAX_COOLDOWN)
-                    } else {
-                        (&mut self.settings.rise, crate::settings::MAX_RISE)
+                    let (field, max) = match self.setting {
+                        3 => (&mut self.settings.cooldown, crate::settings::MAX_COOLDOWN),
+                        4 => (&mut self.settings.rise, crate::settings::MAX_RISE),
+                        _ => (&mut self.settings.average, crate::settings::MAX_AVERAGE),
                     };
                     if let Ok(n) = value.parse::<u64>() {
                         if n <= max {
@@ -338,6 +338,7 @@ fn matching_revision_required_for_confirmation() {
         prefs,
         state: 1,
         temp: Some(60),
+        mean: Some(60),
         left: 0,
         rejected: false,
         failsafe: false,

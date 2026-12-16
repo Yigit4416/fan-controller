@@ -114,6 +114,21 @@ impl Curve {
         }
         out
     }
+    /// Never smooth away a live top-state request or its hysteresis.
+    pub fn control_input(
+        &self,
+        temp: Option<u8>,
+        mean: Option<u8>,
+        current: Option<u8>,
+    ) -> Option<u8> {
+        let live = temp?;
+        let average = mean.unwrap_or(live);
+        Some(if self.target(live, current) == 3 {
+            live.max(average)
+        } else {
+            average
+        })
+    }
     pub fn lookup(&self, t: u8) -> u8 {
         if t >= HARD_MAX {
             return 3;

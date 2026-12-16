@@ -9,6 +9,7 @@ pub const PATH: &str = "fanctl.settings";
 pub const INTERVALS: [u64; 4] = [1, 2, 3, 5];
 pub const MAX_RISE: u64 = 10;
 pub const MAX_COOLDOWN: u64 = 120;
+pub const MAX_AVERAGE: u64 = 120;
 pub const WINDOWS: [usize; 3] = [16, 31, 61];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -16,6 +17,7 @@ pub struct Settings {
     pub control: u64,
     pub rise: u64,
     pub cooldown: u64,
+    pub average: u64,
     pub window: usize,
 }
 impl Default for Settings {
@@ -26,6 +28,7 @@ impl Default for Settings {
             window: 31,
             rise: 2,
             cooldown: 6,
+            average: 60,
         }
     }
 }
@@ -41,6 +44,7 @@ impl Settings {
                 "control_seconds" if (1..=2).contains(&n) => s.control = n,
                 "rise_seconds" if n <= MAX_RISE => s.rise = n,
                 "cooldown_seconds" if n <= MAX_COOLDOWN => s.cooldown = n,
+                "average_seconds" if n <= MAX_AVERAGE => s.average = n,
                 "history_samples" if WINDOWS.contains(&(n as usize)) => s.window = n as usize,
                 _ => return Err(invalid()),
             }
@@ -49,8 +53,8 @@ impl Settings {
     }
     pub fn encode(self) -> String {
         format!(
-            "monitor_seconds={}\ncontrol_seconds={}\nhistory_samples={}\ncooldown_seconds={}\nrise_seconds={}\n",
-            self.monitor, self.control, self.window, self.cooldown,self.rise
+            "monitor_seconds={}\ncontrol_seconds={}\nhistory_samples={}\ncooldown_seconds={}\nrise_seconds={}\naverage_seconds={}\n",
+            self.monitor, self.control, self.window, self.cooldown,self.rise,self.average
         )
     }
     pub fn interval(self) -> Duration {
@@ -71,7 +75,14 @@ impl Settings {
                     .saturating_add_signed(delta as i64)
                     .min(MAX_COOLDOWN)
             }
-            _ => self.rise = self.rise.saturating_add_signed(delta as i64).min(MAX_RISE),
+            4 => self.rise = self.rise.saturating_add_signed(delta as i64).min(MAX_RISE),
+            5 => {
+                self.average = self
+                    .average
+                    .saturating_add_signed(delta as i64)
+                    .min(MAX_AVERAGE)
+            }
+            _ => {}
         }
     }
 }

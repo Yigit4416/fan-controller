@@ -7,7 +7,10 @@ A Windows terminal dashboard for the Dell G15. Watch CPU and GPU temperatures, e
 > [!WARNING]
 > **Running `fanctl.exe` with no arguments starts fan control.** Closing the window leaves it running. State 0 can stop both fans. Start with `--preview`, then check live readings with `--monitor`. Keep an eye on temperatures and actual RPM when trying a new curve.
 
-[First run](#first-run) · [Dashboard keys](#dashboard-keys) · [Curves and presets](#curves-and-presets) · [Timing](#timing) · [Stopping](#stopping) · [Troubleshooting](#troubleshooting) · [Commands](#commands) · [Build](#build)
+[First run](#first-run) · [Dashboard keys](#dashboard-keys) · [Curves and presets](#curves-and-presets) · [Temperature averaging](#temperature-averaging) · [Timing](#timing) · [Stopping](#stopping) · [Troubleshooting](#troubleshooting) · [Commands](#commands) · [Build](#build)
+
+> [!IMPORTANT]
+> **Upgrading from v0.2.0?** Version 0.2.1 uses a **60-second rolling average** for ordinary fan changes, even with an older settings file. Stop the old worker with `.\fanctl.exe stop` and check the [stop result](#stopping). Close the old dashboard and back up your files before updating. Keep your existing curve if you have customized it. To keep v0.2.0 behavior, set `average_seconds=0` in `fanctl.settings` before starting the new controller.
 
 ## First run
 
@@ -47,7 +50,7 @@ Review `fanctl.curve` first. Start the dashboard from your curve folder.
 .\fanctl.exe
 ```
 
-Press **C** to check the active folder, curve, input temperature, requested state, thresholds and delays. Watch the RPM bars as load changes. Reopening fanctl reuses an existing background controller, even if you launch it from another folder.
+Press **C** to check the active folder, curve, [live and averaged temperatures](#temperature-averaging), requested state, thresholds and delays. Watch the RPM bars as load changes. Reopening fanctl reuses an existing background controller, even if you launch it from another folder.
 
 **Q → Enter** closes the dashboard and keeps the curve running. To stop the controller, choose the second option or use these commands from another administrator terminal.
 
@@ -70,7 +73,7 @@ Read the [stop result](#stopping) before assuming Dell has resumed automatic coo
 | 2 · Fan curve | **A**, **D** or **Delete** | Insert after the current row or remove it. The base row stays at 0°C. |
 | 2 · Fan curve | **N**, **P** | Save a named copy or load a preset into the editor. |
 | 3 · Sensors | | Compare Dell and optional HWiNFO readings, including session lows and highs. |
-| 4 · Settings | **↑↓**, **←→** | Select and adjust. On a delay, **Enter** opens numeric entry. Type seconds, then **Enter** to accept or **Esc** to cancel. |
+| 4 · Settings | **↑↓**, **←→** | Select and adjust. On a delay or the temperature average, **Enter** opens numeric entry. Type seconds, then **Enter** to accept or **Esc** to cancel. |
 | 2 or 4 | **S**, **R** | Save the current tab or discard its edits and reload from disk. |
 | Any tab | **Q**, **Esc** or **Ctrl+C** | Open the exit menu. Use **↑↓** and **Enter** to choose. **Esc** cancels. Exiting discards unsaved drafts. |
 
@@ -83,7 +86,7 @@ Read the [stop result](#stopping) before assuming Dell has resumed automatic coo
 3. Press **S** to write `fanctl.curve`. In a live dashboard with a same-folder worker, wait for **Applied to background controller**, then press **C** to verify.
 4. To switch later, save or discard any edits, press **P**, choose a preset and press **Enter**, then **S**. Editing a loaded preset leaves its named copy intact. Use **N** for a new version.
 
-A preset stores curve points and gaps. Sampling and delay settings are shared across presets. Only one curve runs at a time.
+A preset stores curve points and gaps. Presets share the sampling interval, averaging window and delays. Only one curve runs at a time.
 
 ### What gets saved and applied?
 
@@ -101,7 +104,7 @@ Preview saves, external file edits and saves in a different folder do not signal
 
 ### Read a curve
 
-Each row is `temperature_C  state  [gap_C]`. This is the **built-in fallback** used when the curve file is missing. An existing file takes precedence and may differ.
+Each row is `temperature_C  state  [gap_C]`. The v0.2.1 ZIP includes [a starter curve](fanctl.curve) with thresholds at 55, 75 and 85°C. If the file is missing, fanctl uses the **built-in fallback** below.
 
 ```text
 # Temperature   State   Gap (optional)
@@ -111,7 +114,7 @@ Each row is `temperature_C  state  [gap_C]`. This is the **built-in fallback** u
 80              3
 ```
 
-At **70°C**, the example requests state 2 after the step-up delay. On the way down, it holds state 2 at **65°C**. The step-down timer can start only **below 65°C**. This temperature gap is called hysteresis. It prevents repeated switches near a threshold.
+When the **curve input** reaches **70°C**, the example requests state 2 after the step-up delay. On the way down, it holds state 2 at **65°C**. The step-down timer can start only **below 65°C**. This temperature gap is called hysteresis. It prevents repeated switches near a threshold.
 
 - Start at 0°C. Use unique increasing thresholds up to 95°C in the editor. States must stay level or increase. Gaps are 1–10°C and default to 5°C. Keep the drop thresholds in order.
 - `#` starts a comment. The editor collects comments at the top when saving.
@@ -127,8 +130,36 @@ At **70°C**, the example requests state 2 after the step-up delay. On the way d
 | Controller interval | `control_seconds` | 1 or 2 s | 2 s |
 | Step-up delay | `rise_seconds` | 0–10 whole seconds | 2 s |
 | Step-down delay | `cooldown_seconds` | 0–120 whole seconds | 6 s |
+| Temperature average | `average_seconds` | 0–120 whole seconds | 60 s |
 
 Display changes take effect immediately. Press **S** to persist them and apply control changes. The settings file uses one `key=value` per line, for example `rise_seconds=4`.
+
+### Temperature averaging
+
+The dashboard charts show live readings. The controller uses a rolling average to smooth short spikes. It updates on every poll, so you don't have to wait a full minute for the first reading.
+
+1. Open **4 · Settings**, select **Temperature average** and press **Enter**.
+2. Type a window in seconds and press **Enter** again. Try **30** for a quicker response, **60** for the default or **0** to use the live reading. Longer windows can delay fan increases under sustained load.
+3. Press **S**. With a running controller in the same folder, wait for **Applied to background controller**.
+4. Press **C** or run `.\fanctl.exe curve-status` to verify the active window. With averaging disabled, the controller shows **Mean off**.
+
+For example, at the default two-second controller interval, a full minute typically contains 30 samples. If 29 are 60°C and the latest is 78°C, the controller shows:
+
+```text
+Live 78°C  ·  60s mean 61°C  ·  Input 61°C
+```
+
+| Reading | How to interpret it |
+| --- | --- |
+| **Live** | The hottest valid controller reading at the latest poll. CPU and GPU temperatures are never averaged together. |
+| **60s mean** | The arithmetic mean of the hottest readings in the last minute, rounded up to the next whole degree. Each poll contributes one sample. |
+| **Input** | The temperature used to look up the fan state. With the starter curve, the example stays in state 1. A live reading of 85°C would request state 3 immediately, even with a cool average. |
+
+The controller uses the samples available since startup. Changing the controller interval or averaging window clears the sample history and restarts the delay timers. Losing a required sensor while running clears the history and requests state 3. The live state 3 threshold, its cooling gap and the 95°C override take precedence over a cooler average.
+
+### How the delays interact
+
+The controller applies the delays **after** choosing the curve input. Setting `average_seconds=0` leaves both delays and the temperature gaps in place.
 
 **To reduce short bursts**, adjust step-up on tab **4**. Demand must stay above the current state for the chosen time. A dip resets the timer. **To avoid repeated slowdowns**, increase step-down. The worker waits for continuous cooling and uses the highest target seen during that wait. A rebound to the current state resets the timer. Zero disables the corresponding timer. The temperature gap still applies.
 

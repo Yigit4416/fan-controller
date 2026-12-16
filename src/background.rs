@@ -392,11 +392,14 @@ mod tests {
         assert_eq!(status().unwrap(), Status::Running(1));
         let active = crate::live::Snapshot::read().unwrap();
         assert_eq!(active.temp, Some(62));
+        assert_eq!(active.mean, Some(62));
+        assert_eq!(active.prefs.average, 60);
         assert_eq!(active.revision, 0);
         assert_eq!(active.curve.points[1].temp, 50);
         assert!(!active.same_folder());
         launch().unwrap();
         std::fs::write(dir.join("fanctl.curve"), "0 1\n55 3").unwrap();
+        std::fs::write(dir.join("fanctl.settings"), "average_seconds=25").unwrap();
         let result = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "background::tests::mock_reload"])
             .env("FANCTL_TEST_PARENT", test_group())
@@ -412,12 +415,14 @@ mod tests {
         assert!(writer().is_err());
         let active = crate::live::Snapshot::read().unwrap();
         assert_eq!(active.revision, 1);
+        assert_eq!(active.prefs.average, 25);
         assert_eq!(active.curve.points[1].temp, 55);
         assert!(!active.rejected);
         assert!(stop().unwrap().contains("profile reapplied"));
         let writes = std::fs::read_to_string(&log).unwrap();
         assert_eq!(writes, "0=1 1=1 0=3 1=3 ");
         std::fs::remove_file(dir.join("fanctl.curve")).unwrap();
+        std::fs::remove_file(dir.join("fanctl.settings")).unwrap();
         // Windows retains the current directory until process teardown,
         // briefly after the restoration acknowledgment.
         let deadline = Instant::now() + Duration::from_secs(4);

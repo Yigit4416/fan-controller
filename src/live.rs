@@ -127,6 +127,7 @@ pub struct Snapshot {
     pub prefs: Settings,
     pub state: u8,
     pub temp: Option<u8>,
+    pub mean: Option<u8>,
     pub left: u64,
     pub rejected: bool,
     pub failsafe: bool,
@@ -137,7 +138,7 @@ impl Snapshot {
         let mut curve = self.curve.clone();
         curve.comments.retain(|s| s.starts_with("# preset: "));
         format!(
-            "{} {} {} {} {} {} {} {} {}\n{}\n{}--\n{}",
+            "{} {} {} {} {} {} {} {} {} {}\n{}\n{}--\n{}",
             now(),
             self.pid,
             self.revision,
@@ -147,6 +148,7 @@ impl Snapshot {
             self.rejected as u8,
             self.failsafe as u8,
             self.builtin as u8,
+            self.mean.unwrap_or(0),
             self.folder,
             self.prefs.encode(),
             curve.encode()
@@ -172,6 +174,14 @@ impl Snapshot {
         let rejected = fields.next()? == "1";
         let failsafe = fields.next()? == "1";
         let builtin = fields.next()? == "1";
+        let mut prefs = Settings::parse(prefs).ok()?;
+        let mean = if let Some(value) = fields.next() {
+            Some(value.parse().ok()?).filter(|&t| crate::smm::valid(t))
+        } else {
+            // Workers before averaging only published the live value.
+            prefs.average = 0;
+            temp
+        };
         let curve = Curve::parse(Some(curve)).ok()?;
         curve.validate().ok()?;
         Some(Self {
@@ -179,12 +189,13 @@ impl Snapshot {
             revision,
             state,
             temp,
+            mean,
             left,
             rejected,
             failsafe,
             builtin,
             folder: folder.to_owned(),
-            prefs: Settings::parse(prefs).ok()?,
+            prefs,
             curve,
         })
     }
@@ -206,8 +217,24 @@ impl Snapshot {
         std::env::current_dir()
             .is_ok_and(|p| p.to_string_lossy().to_lowercase() == self.folder.to_lowercase())
     }
+    pub fn temperatures(&self) -> String {
+        let show = |v: Option<u8>| v.map_or("—".to_owned(), |n| format!("{n}°C"));
+        let live = show(self.temp);
+        if self.prefs.average == 0 {
+            return format!("Live {live}  ·  Mean off");
+        }
+        let input = self
+            .curve
+            .control_input(self.temp, self.mean, Some(self.state));
+        format!(
+            "Live {live}  ·  {}s mean {}  ·  Input {}",
+            self.prefs.average,
+            show(self.mean),
+            show(input)
+        )
+    }
     pub fn timer(&self) -> String {
-        let direction = if self.temp.is_some_and(|t| self.curve.lookup(t) > self.state) {
+        let direction = if self.mean.is_some_and(|t| self.curve.lookup(t) > self.state) {
             "Step up"
         } else {
             "Step down"
@@ -227,4 +254,16 @@ impl Snapshot {
         });
         format!("Rise {up}    Drop {down}")
     }
+}
+
+#[test]
+fn pre_average_worker_snapshot_reports_live_only() {
+    let old = format!(
+        "{} 42 1 1 62 0 0 0 0\nfolder\ncontrol_seconds=1\n--\n0 0\n55 1\n80 3\n",
+        now()
+    );
+    let snapshot = Snapshot::parse(&old).unwrap();
+    assert_eq!(snapshot.prefs.average, 0);
+    assert_eq!(snapshot.temp, Some(62));
+    assert!(snapshot.temperatures().contains("Mean off"));
 }

@@ -165,7 +165,7 @@ impl App {
                 self.status.clear();
                 match k.code {
                     Up => self.setting = self.setting.saturating_sub(1),
-                    Down => self.setting = (self.setting + 1).min(4),
+                    Down => self.setting = (self.setting + 1).min(5),
                     Enter if self.setting >= 3 => self.dialog = Some(Dialog::Delay(String::new())),
                     Left | Right | Enter | Char('+' | '=' | '-') => self.settings.adjust(
                         self.setting,

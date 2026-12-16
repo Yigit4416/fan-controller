@@ -51,7 +51,16 @@ fn show_status() -> Result<(), String> {
         background::Status::Running(_) | background::Status::Failsafe
     ) {
         if let Some(s) = live::Snapshot::read() {
-            println!("Active {} in {}\nAWCC + optional HWiNFO | input {} | poll {} s | up {} s | down {} s\n{}",s.profile(),s.folder,s.temp.map_or("missing".into(),|t|format!("{t} C")),s.prefs.control,s.prefs.rise,s.prefs.cooldown,s.curve.summary());
+            println!(
+                "Active {} in {}\n{}\nAWCC + optional HWiNFO | poll {} s | up {} s | down {} s\n{}",
+                s.profile(),
+                s.folder,
+                s.temperatures(),
+                s.prefs.control,
+                s.prefs.rise,
+                s.prefs.cooldown,
+                s.curve.summary()
+            );
             println!("{}", s.thresholds());
             if s.rejected {
                 println!("Reload rejected. Previous configuration retained.");

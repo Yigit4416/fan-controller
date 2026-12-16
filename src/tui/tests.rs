@@ -13,6 +13,30 @@ fn render(app: &App, w: u16, h: u16) -> String {
         .join("\n")
 }
 #[test]
+fn average_can_be_changed_or_disabled_in_settings() {
+    use crate::settings::Settings;
+    use KeyCode::*;
+    let mut app = App::new(true);
+    app.settings = Settings::parse("control_seconds=1").unwrap();
+    assert_eq!(app.settings.average, 60);
+    app.tab = 3;
+    app.setting = 4;
+    for key in [Down, Enter, Char('3'), Char('0'), Enter] {
+        app.key(key.into());
+    }
+    assert_eq!(app.settings.average, 30);
+    assert!(render(&app, 64, 22).contains("Temperature average"));
+    assert_eq!(
+        Settings::parse(&app.settings.encode()).unwrap(),
+        app.settings
+    );
+    for key in [Enter, Char('0'), Enter, Left] {
+        app.key(key.into());
+    }
+    assert_eq!(app.settings.average, 0);
+    assert!(Settings::parse("average_seconds=121").is_err());
+}
+#[test]
 fn guide_opens_on_current_tab_and_preserves_edits() {
     use KeyCode::*;
     let mut app = App::new(true);
@@ -206,6 +230,7 @@ fn controller_shows_active_data_while_editing_and_exit_is_explicit() {
         prefs: app.settings,
         state: 1,
         temp: Some(72),
+        mean: Some(71),
         left: 2,
         rejected: false,
         failsafe: false,
@@ -218,6 +243,8 @@ fn controller_shows_active_data_while_editing_and_exit_is_explicit() {
         let details = render(&app, w, h);
         assert!(
             details.contains("Work")
+                && details.contains("Live 72°C")
+                && details.contains("60s mean 71°C")
                 && details.contains("Step up")
                 && details.contains("70°C")
                 && details.contains("<50°C"),

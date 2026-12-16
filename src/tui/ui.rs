@@ -216,17 +216,7 @@ fn dashboard(f: &mut Frame, a: Rect, app: &App) {
             ),
             MINT,
         );
-        let temp = s.temp.map_or("—".to_owned(), |n| format!("{n}°C"));
-        line(
-            f,
-            r,
-            0,
-            format!(
-                "Input {temp}   State {}   Poll {}s   ↑{}s ↓{}s",
-                s.state, s.prefs.control, s.prefs.rise, s.prefs.cooldown
-            )
-            .fg(TEXT),
-        );
+        line(f, r, 0, s.temperatures().fg(TEXT));
         line(f, r, 1, s.thresholds().fg(MAUVE));
         line(
             f,
@@ -704,9 +694,18 @@ fn settings(f: &mut Frame, a: Rect, app: &App) {
             format!("{} s", p.rise),
             "0–10 s  ·  Enter to type  ·  Max immediate",
         ),
+        (
+            "Temperature average",
+            if p.average == 0 {
+                "Off".into()
+            } else {
+                format!("{} s", p.average)
+            },
+            "0–120 s  ·  Enter to type  ·  0 uses live readings",
+        ),
     ];
     for (i, (label, value, help)) in options.iter().enumerate() {
-        let y = i as u16 * (if r.height >= 18 { 3 } else { 2 });
+        let y = i as u16 * (if r.height >= 19 { 3 } else { 2 });
         let active = app.setting == i;
         let text = format!(
             " {}  {label:<23} ‹ {value:^12} › ",
@@ -776,7 +775,7 @@ fn help(f: &mut Frame, r: Rect, page: usize, preview: bool) {
                 ("Step down", "Wait for cooling after crossing the gap."),
                 ("S / R", "Save this tab or reload the saved settings."),
             ],
-            "Display changes are live. Save to update control.",
+            "Temperature average smooths spikes. 0 uses live data.",
         ),
     };
     line(
@@ -812,7 +811,7 @@ fn popup(f: &mut Frame, a: Rect, app: &App) {
     let (title, height) = match dialog {
         Dialog::Help(_) => ("Quick guide", 18),
         Dialog::Exit(_) => ("Exit fanctl", 11),
-        Dialog::Delay(_) => ("Set delay", 8),
+        Dialog::Delay(_) => ("Set seconds", 8),
         Dialog::Name(_) => ("Save a preset", 8),
         Dialog::Library(..) => ("Load preset  /  draft only", 14),
         Dialog::Stopping(_) => ("Stopping controller", 6),
@@ -884,10 +883,10 @@ fn popup(f: &mut Frame, a: Rect, app: &App) {
             line(f, r, 8, "↑↓ Select   Enter Confirm   Esc Cancel".fg(MINT));
         }
         Dialog::Delay(value) => {
-            let (label, max) = if app.setting == 3 {
-                ("Step down", crate::settings::MAX_COOLDOWN)
-            } else {
-                ("Step up", crate::settings::MAX_RISE)
+            let (label, max) = match app.setting {
+                3 => ("Step down", crate::settings::MAX_COOLDOWN),
+                4 => ("Step up", crate::settings::MAX_RISE),
+                _ => ("Temperature average", crate::settings::MAX_AVERAGE),
             };
             let invalid = value.parse::<u64>().is_ok_and(|n| n > max);
             line(f, r, 0, format!("{label}   ·   0–{max} seconds").fg(MUTED));
@@ -955,13 +954,8 @@ fn popup(f: &mut Frame, a: Rect, app: &App) {
                     .fg(MUTED),
                 );
                 line(f, r, 2, s.folder.clone().fg(MUTED));
-                let temp = s.temp.map_or("missing".to_string(), |v| format!("{v}°C"));
-                line(
-                    f,
-                    r,
-                    4,
-                    format!("Input {temp}   ·   AWCC + optional HWiNFO").fg(TEXT),
-                );
+                line(f, r, 3, "AWCC + optional HWiNFO".fg(MUTED));
+                line(f, r, 4, s.temperatures().fg(TEXT));
                 line(
                     f,
                     r,

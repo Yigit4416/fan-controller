@@ -87,6 +87,30 @@ fn stopping(worker: Option<&Worker>) -> bool {
     STOP.load(SeqCst) || worker.is_some_and(Worker::stopping)
 }
 
+#[derive(Default)]
+struct RollingMean(std::collections::VecDeque<(Instant, u8)>);
+
+impl RollingMean {
+    // Use elapsed time, so slow WMI calls never stretch the window.
+    fn sample(&mut self, now: Instant, temp: Option<u8>, seconds: u64) -> Option<u8> {
+        if seconds == 0 || temp.is_none() {
+            self.0.clear();
+            return temp;
+        }
+        let window = Duration::from_secs(seconds);
+        while self
+            .0
+            .front()
+            .is_some_and(|(at, _)| now.duration_since(*at) >= window)
+        {
+            self.0.pop_front();
+        }
+        self.0.push_back((now, temp?));
+        let total: usize = self.0.iter().map(|&(_, t)| usize::from(t)).sum();
+        Some(total.div_ceil(self.0.len()) as u8)
+    }
+}
+
 fn run(
     s: &mut Smm,
     mut input: Input,
@@ -106,6 +130,7 @@ fn run(
     let mut rejected = false;
     let mut builtin = !std::path::Path::new(curve::DEFAULT_PATH).exists();
     let mut cooling = Cooling::default();
+    let mut history = RollingMean::default();
     let mut cur = None;
     let mut missing = false;
     let mut asserted = Instant::now();
@@ -116,6 +141,10 @@ fn run(
             if let Ok((next, prefs)) = configuration() {
                 rejected = false;
                 builtin = !std::path::Path::new(curve::DEFAULT_PATH).exists();
+                if settings.average != prefs.average || settings.control != prefs.control {
+                    history = RollingMean::default();
+                    cooling = Cooling::default();
+                }
                 if curve.points != next.points
                     || settings.cooldown != prefs.cooldown
                     || settings.rise != prefs.rise
@@ -137,13 +166,16 @@ fn run(
                 "AWCC CPU/GPU pair unavailable. Check fanctl awcc and administrator access.".into(),
             );
         }
-        let want = cooling.next(&curve, temp, cur, Instant::now(), settings);
+        let now = Instant::now();
+        let mean = history.sample(now, temp, settings.average);
+        let input_temp = curve.control_input(temp, mean, cur);
+        let want = cooling.next(&curve, input_temp, cur, now, settings);
         if cur != Some(want)
             || missing != temp.is_none()
             || asserted.elapsed() >= Duration::from_secs(30)
         {
             if worker.is_none() {
-                println!("Temperature {temp:?} -> state {want}");
+                println!("Live {temp:?} | curve input {input_temp:?} -> state {want}");
             }
             // If a write fails, retry using a new child at the protective state.
             *armed = true;
@@ -171,6 +203,7 @@ fn run(
                 prefs: settings,
                 state: cur.unwrap(),
                 temp,
+                mean,
                 left: cooling.remaining(settings),
                 rejected,
                 failsafe: missing,
@@ -288,6 +321,55 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mean_expires_by_time_and_resets_on_loss_or_disable() {
+        let mut history = RollingMean::default();
+        let start = Instant::now();
+        let mut poll = |s, t, window| history.sample(start + Duration::from_secs(s), t, window);
+        assert_eq!(poll(0, Some(50), 60), Some(50));
+        assert_eq!(poll(59, Some(71), 60), Some(61));
+        assert_eq!(poll(60, Some(75), 60), Some(73));
+        assert_eq!(poll(61, None, 60), None);
+        assert_eq!(poll(62, Some(42), 60), Some(42));
+        assert_eq!(poll(63, Some(78), 0), Some(78));
+        assert_eq!(poll(64, Some(51), 60), Some(51));
+        assert_eq!(poll(150, Some(67), 60), Some(67));
+    }
+
+    #[test]
+    fn minute_mean_smooths_brief_spikes_but_preserves_top_state() {
+        let mut history = RollingMean::default();
+        let curve = Curve::parse(None).unwrap();
+        let start = Instant::now();
+        let mut cooling = Cooling::default();
+        let mut state = None;
+        let mut poll = |s, t| {
+            let now = start + Duration::from_secs(s);
+            let mean = history.sample(now, t, 60);
+            let input = curve.control_input(t, mean, state);
+            let next = cooling.next(&curve, input, state, now, Settings::default());
+            state = Some(next);
+            next
+        };
+        for second in 0..60 {
+            assert_eq!(poll(second, Some(60)), 1);
+        }
+        for second in 60..65 {
+            assert_eq!(poll(second, Some(78)), 1);
+        }
+        for second in 65..125 {
+            poll(second, Some(73));
+        }
+        assert_eq!(poll(125, Some(73)), 2);
+        assert_eq!(poll(126, Some(80)), 3);
+        for second in 127..135 {
+            assert_eq!(poll(second, Some(75)), 3);
+        }
+        assert_eq!(poll(135, None), 3);
+        let low = Curve::parse(Some("0 1\n70 2")).unwrap();
+        assert_eq!(low.control_input(Some(95), Some(51), Some(1)), Some(95));
+    }
+
     #[test]
     fn sensor_priority_and_loss() {
         let pair = [(1, 1, 51), (6, 2, 47)];
